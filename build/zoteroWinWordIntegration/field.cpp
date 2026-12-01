@@ -272,6 +272,38 @@ statusCode __stdcall getText(field_t* field, wchar_t** returnValue) {
 	HANDLE_EXCEPTIONS_END
 }
 
+#define WD_UNDEFINED 9999999
+
+// Gets the font size of a range. Word returns wdUndefined for ranges with
+// mixed font sizes, but also for long ranges (more than ~50 paragraphs) even
+// when formatting is uniform. In that case fall back to the size of the first
+// character, then to the size of its style. Returns WD_UNDEFINED if neither
+// is available, in which case callers should not set the size.
+static float getRangeFontSize(CRange &range) {
+	CFont0 comFont = range.get_Font();
+	float fontSize = comFont.get_Size();
+	if (fontSize != WD_UNDEFINED) {
+		return fontSize;
+	}
+
+	CRange firstChar = range.get_Duplicate();
+	firstChar.Collapse(1 /*wdCollapseStart*/);
+	firstChar.MoveEnd(1 /*wdCharacter*/, 1);
+	CFont0 firstCharFont = firstChar.get_Font();
+	fontSize = firstCharFont.get_Size();
+	if (fontSize != WD_UNDEFINED) {
+		return fontSize;
+	}
+
+	CComVariant varStyle = firstChar.get_Style();
+	if (varStyle.vt == VT_DISPATCH && varStyle.pdispVal != NULL) {
+		CStyle comStyle(varStyle.pdispVal);
+		CFont0 styleFont = comStyle.get_Font();
+		fontSize = styleFont.get_Size();
+	}
+	return fontSize;
+}
+
 // Sets text of this field
 statusCode __stdcall setText(field_t* field, const wchar_t string[], bool isRich) {
 	HANDLE_EXCEPTIONS_BEGIN
@@ -279,7 +311,7 @@ statusCode __stdcall setText(field_t* field, const wchar_t string[], bool isRich
 	
 	// Get current font size and name
 	CFont0 comFont = field->comContentRange.get_Font();
-	float fontSize = comFont.get_Size();
+	float fontSize = getRangeFontSize(field->comContentRange);
 	CString fontName = comFont.get_Name();
 
 	// If the font name from the range is empty (happens with mixed fonts,
@@ -360,7 +392,9 @@ statusCode __stdcall setText(field_t* field, const wchar_t string[], bool isRich
 		// items that contain english and chinese characters) the font somehow goes to Times New Roman
 		CFont0 comFont = field->comContentRange.get_Font();
 		comFont.put_Name(fontName);
-		comFont.put_Size(fontSize);
+		if (fontSize != WD_UNDEFINED) {
+			comFont.put_Size(fontSize);
+		}
 
 		// Need to delete the return that gets added at the end, but only if there are no
 		// returns within the text to be inserted
@@ -390,7 +424,9 @@ statusCode __stdcall setText(field_t* field, const wchar_t string[], bool isRich
 		}
 		// Put font back on
 		comFont.put_Name(fontName);
-		comFont.put_Size(fontSize);
+		if (fontSize != WD_UNDEFINED) {
+			comFont.put_Size(fontSize);
+		}
 	}
 
 	// Restore the selection to the end of a bookmark
